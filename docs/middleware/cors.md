@@ -264,7 +264,7 @@ For CORS preflight requests to work correctly, these headers **must not be strip
 The middleware matches these header names case-insensitively, so lowercase names such as the ones HTTP/2 clients send also work when `DisableHeaderNormalizing` is set.
 
 :::warning Critical Preflight Requirement
-If an OPTIONS request lacks the `Access-Control-Request-Method` header, Fiber does not recognize it as a CORS preflight request. It is treated as a regular OPTIONS request, which typically returns `405 Method Not Allowed` since most applications don't define explicit OPTIONS handlers.
+If an OPTIONS request lacks the `Access-Control-Request-Method` header, Fiber does not recognize it as a CORS preflight request. It is an actual CORS request like any other non-preflight request: the middleware adds the CORS response headers (`Access-Control-Allow-Origin` and the like) and passes it on to your handlers, which typically return `405 Method Not Allowed` unless you define an explicit OPTIONS handler.
 :::
 
 ### CORS Response Headers (Set by Fiber)
@@ -276,7 +276,7 @@ For all CORS requests:
 - `Access-Control-Allow-Origin`: set to the allowed origin or "*"
 - `Access-Control-Allow-Credentials`: set to "true" when `AllowCredentials: true`
 - `Access-Control-Expose-Headers`: lists headers the client can access
-- `Vary`: set to "Origin" (unless wildcard origins are used, which send `Access-Control-Allow-Origin: *` and `Access-Control-Expose-Headers` on every non-`OPTIONS` response instead)
+- `Vary`: set to "Origin" (unless wildcard origins are used, which send `Access-Control-Allow-Origin: *` and `Access-Control-Expose-Headers` on every non-`OPTIONS` response instead; an `OPTIONS` request that carries `Origin` but no `Access-Control-Request-Method` is an actual request, so it gets these headers together with `Vary: Origin`)
 
 For preflight responses only:
 
