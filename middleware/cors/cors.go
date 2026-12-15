@@ -181,19 +181,13 @@ func New(config ...Config) fiber.Handler {
 			return c.Next()
 		}
 
-		// If it's a preflight request and doesn't have Access-Control-Request-Method header, it's outside the scope of CORS.
+		// An OPTIONS request is a preflight only when it carries Access-Control-Request-Method.
 		// The header is read only for OPTIONS, so plain cross-origin requests skip the lookup.
-		requestMethod := ""
-		if c.Method() == fiber.MethodOptions {
-			requestMethod, _ = headerlookup.Value(c, fiber.HeaderAccessControlRequestMethod)
-		}
-		if c.Method() == fiber.MethodOptions && requestMethod == "" {
-			// Response to OPTIONS request should not be cached but,
-			// some caching can be configured to cache such responses.
-			// To Avoid poisoning the cache, we include the Vary header
-			// for non-CORS OPTIONS requests:
-			vary(c, varyOrigin)
-			return c.Next()
+		isOptions := c.Method() == fiber.MethodOptions
+		preflight := false
+		if isOptions {
+			requestMethod, _ := headerlookup.Value(c, fiber.HeaderAccessControlRequestMethod)
+			preflight = requestMethod != ""
 		}
 
 		// Set default allowOrigin to empty string
@@ -217,11 +211,17 @@ func New(config ...Config) fiber.Handler {
 			}
 		}
 
-		// Simple request
+		// Simple request, or an actual OPTIONS request: an OPTIONS request with an
+		// Origin but no Access-Control-Request-Method is not a preflight (#2920), so
+		// it is answered like any other non-preflight request and goes on to the
+		// handler (#5047).
 		// Omit allowMethods and allowHeaders, only used for pre-flight requests
-		if c.Method() != fiber.MethodOptions {
-			if !allowAllOrigins {
-				// See https://fetch.spec.whatwg.org/#cors-protocol-and-http-caches
+		if !preflight {
+			// See https://fetch.spec.whatwg.org/#cors-protocol-and-http-caches
+			// A wildcard answer needs no Vary, except on OPTIONS: its preflight
+			// answer differs for the same URL, and some caches store OPTIONS
+			// responses, so Vary keeps the two apart there.
+			if !allowAllOrigins || isOptions {
 				vary(c, varyOrigin)
 			}
 			setSimpleHeaders(c, allowOrigin, &cfg, &lists)

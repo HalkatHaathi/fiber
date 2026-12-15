@@ -691,6 +691,85 @@ func Test_CORS_AllowPrivateNetwork(t *testing.T) {
 	}
 }
 
+// Test_CORS_ActualOptionsRequest pins that an OPTIONS request with an Origin but no Access-Control-Request-Method is
+// not a preflight but an actual CORS request (#2920), so it gets the headers of any other non-preflight request
+// and still reaches the handler (#5047).
+func Test_CORS_ActualOptionsRequest(t *testing.T) {
+	t.Parallel()
+	const origin = "https://example.com"
+	expose := []string{"X-Request-ID"}
+	tests := []struct {
+		name   string
+		origin string
+		want   []string // response headers and their values, "" meaning absent
+		config Config
+	}{
+		{
+			name: "wildcard", config: Config{ExposeHeaders: expose}, origin: origin,
+			want: []string{
+				fiber.HeaderAccessControlAllowOrigin, "*", fiber.HeaderAccessControlExposeHeaders, "X-Request-ID",
+				fiber.HeaderVary, fiber.HeaderOrigin,
+			},
+		},
+		{
+			name: "allowed origin", config: Config{AllowOrigins: []string{origin}, ExposeHeaders: expose}, origin: origin,
+			want: []string{
+				fiber.HeaderAccessControlAllowOrigin, origin, fiber.HeaderAccessControlExposeHeaders, "X-Request-ID",
+				fiber.HeaderVary, fiber.HeaderOrigin,
+			},
+		},
+		{
+			name: "allowed origin with credentials", config: Config{AllowOrigins: []string{origin}, AllowCredentials: true},
+			origin: origin,
+			want: []string{
+				fiber.HeaderAccessControlAllowOrigin, origin, fiber.HeaderAccessControlAllowCredentials, "true",
+				fiber.HeaderVary, fiber.HeaderOrigin,
+			},
+		},
+		{
+			name: "subdomain wildcard", config: Config{AllowOrigins: []string{"https://*.example.com"}},
+			origin: "https://api.example.com",
+			want:   []string{fiber.HeaderAccessControlAllowOrigin, "https://api.example.com", fiber.HeaderVary, fiber.HeaderOrigin},
+		},
+		{
+			name:   "AllowOriginsFunc",
+			config: Config{AllowOriginsFunc: func(o string) bool { return o == origin }}, origin: origin,
+			want: []string{fiber.HeaderAccessControlAllowOrigin, origin, fiber.HeaderVary, fiber.HeaderOrigin},
+		},
+		{
+			name: "disallowed origin", config: Config{AllowOrigins: []string{"https://other.com"}}, origin: origin,
+			want: []string{
+				fiber.HeaderAccessControlAllowOrigin, "", fiber.HeaderAccessControlAllowCredentials, "",
+				fiber.HeaderVary, fiber.HeaderOrigin,
+			},
+		},
+		{
+			name: "no preflight headers", config: Config{AllowMethods: []string{fiber.MethodGet, fiber.MethodOptions}, MaxAge: 600},
+			origin: origin,
+			want: []string{
+				fiber.HeaderAccessControlAllowMethods, "", fiber.HeaderAccessControlAllowHeaders, "",
+				fiber.HeaderAccessControlMaxAge, "",
+			},
+		},
+	}
+
+	for i := range tests {
+		tc := &tests[i]
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			app := fiber.New()
+			app.Use(New(tc.config))
+			app.Options("/", func(c fiber.Ctx) error { return c.SendString("options") })
+
+			ctx := corsTestRequest(app.Handler(), fiber.MethodOptions, tc.origin)
+
+			require.Equal(t, fiber.StatusOK, ctx.Response.StatusCode())
+			require.Equal(t, "options", string(ctx.Response.Body()))
+			corsTestExpectHeaders(t, ctx, tc.want...)
+		})
+	}
+}
+
 // corsBenchHandler returns the handler of an app that answers 200 behind the middleware, configured for
 // origins (every origin when nil) and credentials, allowing four methods and three headers for 600s.
 func corsBenchHandler(origins []string, credentials bool) fasthttp.RequestHandler {
