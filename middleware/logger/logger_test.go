@@ -427,6 +427,69 @@ func Test_Logger_ErrorTimeZone(t *testing.T) {
 	apptest.Expect(t, app, "/", fiber.StatusNotFound)
 }
 
+// Test_Logger_DroppedRequest pins that a request whose connection c.Drop closed is logged with status 444, as
+// NGINX does, not with the 200 of the response left untouched on the context (#5043).
+func Test_Logger_DroppedRequest(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name   string
+		format string
+		want   string
+	}{
+		{name: "status tag", format: "${status} ${method} ${path}\n", want: "444 GET /drop\n"},
+		{name: "JSON format", format: JSONFormat, want: `"status":444,`},
+		{name: "default logger", format: "", want: " 444 | "},
+	}
+
+	for i := range tests {
+		tc := &tests[i]
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			app, buf := loggerTestApp(t, &Config{Format: tc.format})
+			app.Get("/drop", func(c fiber.Ctx) error { return c.Drop() })
+			app.Get("/ok", func(c fiber.Ctx) error { return c.SendString("ok") })
+
+			resp, err := app.Test(httptest.NewRequest(fiber.MethodGet, "/drop", http.NoBody))
+			require.ErrorIs(t, err, fiber.ErrTestGotEmptyResponse)
+			require.Nil(t, resp)
+			require.Contains(t, buf.String(), tc.want)
+			require.NotContains(t, buf.String(), "200")
+
+			// a request that is answered keeps its own status
+			buf.Reset()
+			apptest.Expect(t, app, "/ok", fiber.StatusOK)
+			require.Contains(t, buf.String(), "200")
+			require.NotContains(t, buf.String(), "444")
+		})
+	}
+}
+
+// Test_Logger_DroppedRequest_Colored pins that the colored default logger reports a dropped request as 444 too.
+func Test_Logger_DroppedRequest_Colored(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name   string
+		format string
+	}{
+		{name: "default logger", format: DefaultFormat},
+		{name: "status tag", format: "${status}\n"},
+	}
+
+	for i := range tests {
+		tc := &tests[i]
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			app, buf := loggerTestApp(t, &Config{Format: tc.format, ForceColors: true})
+			app.Get("/drop", func(c fiber.Ctx) error { return c.Drop() })
+
+			_, err := app.Test(httptest.NewRequest(fiber.MethodGet, "/drop", http.NoBody))
+			require.ErrorIs(t, err, fiber.ErrTestGotEmptyResponse)
+			require.Contains(t, buf.String(), "444")
+			require.NotContains(t, buf.String(), "200")
+		})
+	}
+}
+
 // conventions:ignore parallel: redirects the output of the package-global fiberlog logger
 func Test_Logger_LoggerToWriter(t *testing.T) {
 	app := fiber.New()

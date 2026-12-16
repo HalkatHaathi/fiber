@@ -147,6 +147,16 @@ app.Get("/reports", func(_ fiber.Ctx) error {
 
 Register the logger before routes and downstream middleware whose returned errors it should observe. Use `${status}` when code writes a complete response directly; status codes by themselves do not populate `${error}`.
 
+### Dropped Requests
+
+When a handler calls `c.Drop()`, the connection is closed without sending a response, so the client gets none. The logger reports such a request with status `444`, the status NGINX logs for the same case, in `${status}` and in the default format, instead of the `200` left on the response that was never sent. `444` is not a status the client receives and no RFC defines it, so a log pipeline that groups by status can count it as its own class of closed connections. A connection taken over with `c.Hijack` is not a dropped request and keeps its own status.
+
+```go
+app.Use(logger.New())
+app.Get("/blocked", func(c fiber.Ctx) error { return c.Drop() })
+// 09:42:37 | 444 |      21.083µs |       127.0.0.1 | GET     | /blocked
+```
+
 ### Auto-Registered Tags
 
 Some Fiber middleware registers logger middleware tags automatically. Register the producing middleware before `logger.New()` and then use the tag in `Format`.
