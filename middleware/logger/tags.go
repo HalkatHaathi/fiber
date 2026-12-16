@@ -12,6 +12,7 @@ import (
 	"github.com/gofiber/fiber/v3/internal/fieldname"
 	"github.com/gofiber/fiber/v3/internal/hostname"
 	"github.com/gofiber/fiber/v3/internal/mediatype"
+	"github.com/gofiber/fiber/v3/internal/unsent"
 	"github.com/gofiber/utils/v2"
 )
 
@@ -331,7 +332,7 @@ func createTagMap(cfg *Config) map[string]LogFunc {
 			}
 		},
 		TagStatus: func(output Buffer, c fiber.Ctx, data *Data, _ string) (int, error) {
-			status := response(c, data).StatusCode()
+			status := statusCode(c, data)
 			if cfg.areColorsEnabled {
 				// Written in place rather than with fmt: "%s%3d%s" reflects
 				// over three arguments and boxes the status, which measured
@@ -387,6 +388,19 @@ func response(c fiber.Ctx, data *Data) *fasthttp.Response {
 		return data.timeoutResp
 	}
 	return c.Response()
+}
+
+// statusDropped is the status logged for a request whose connection c.Drop closed without a response. It is
+// not an HTTP status the client ever receives: it is the one NGINX logs for the same case (#5043).
+const statusDropped = 444
+
+// statusCode returns the status to log: the one the client receives, or statusDropped when c.Drop closed the
+// connection, since the response left on the context was never sent.
+func statusCode(c fiber.Ctx, data *Data) int {
+	if data.timeoutResp == nil && unsent.Dropped(c.RequestCtx()) {
+		return statusDropped
+	}
+	return response(c, data).StatusCode()
 }
 
 // requestMethod is c.Method, or what it was before the handler of a timed-out request could override it.

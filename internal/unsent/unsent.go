@@ -20,6 +20,12 @@ func MarkHijack(ctx *fasthttp.RequestCtx) {
 	ctx.SetUserValue(hijackKey{}, true)
 }
 
+// Dropped reports whether Mark flagged ctx, that is, whether its connection was closed on purpose without a
+// response. Unlike Is it is false for a hijacked connection, which has a status of its own.
+func Dropped(ctx *fasthttp.RequestCtx) bool {
+	return ctx.UserValue(key{}) != nil
+}
+
 // Is reports whether ctx may be sent no response: Mark flagged it, or the connection was hijacked, as the
 // adaptor also does for an aborted net/http handler. fasthttp sends the response before a hijack handler
 // unless HijackSetNoResponse(true) was set, and what the hijack handler writes is not in it, so every hijack counts.

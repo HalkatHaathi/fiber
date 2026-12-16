@@ -33,6 +33,32 @@ func Test_Is(t *testing.T) {
 	}
 }
 
+func Test_Dropped(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		run  func(*fasthttp.RequestCtx)
+		name string
+		want bool
+	}{
+		{name: "untouched", run: func(*fasthttp.RequestCtx) {}},
+		{name: "marked", run: Mark, want: true},
+		// a hijacked connection has a response or an upgrade of its own, it is not dropped
+		{name: "hijacked", run: func(ctx *fasthttp.RequestCtx) { ctx.Hijack(func(net.Conn) {}) }},
+		{name: "hijacked with no response", run: func(ctx *fasthttp.RequestCtx) {
+			ctx.HijackSetNoResponse(true)
+			ctx.Hijack(func(net.Conn) {})
+		}},
+		{name: "MarkHijack", run: MarkHijack},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ctx := &fasthttp.RequestCtx{}
+			tc.run(ctx)
+			require.Equal(t, tc.want, Dropped(ctx))
+		})
+	}
+}
+
 func Test_NoFinal(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
